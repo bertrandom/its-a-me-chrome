@@ -1,0 +1,25 @@
+[project]
+name = "its-a-me-chrome"
+version = "0.1.0"
+description = "Download files, retrieve pages and call APIs with a real-Chrome network fingerprint"
+readme = "README.md"
+authors = [
+    { name = "Bertrand Fan", email = "bert@bert.org" }
+]
+requires-python = ">=3.10"
+dependencies = [
+    "curl-cffi>=0.17.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.9.22,<0.10.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore:Extra fingerprints were altered"]

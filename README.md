@@ -1,0 +1,145 @@
+# its-a-me-chrome
+
+Fetch URLs — download files, load pages, call APIs — with the network
+fingerprint of a **real Chrome browser**.
+
+`its-a-me-chrome` wraps [`curl_cffi`](https://github.com/lexiforest/curl_cffi)
+(curl-impersonate) and reproduces:
+
+* the **TLS ClientHello / JA3 / JA4** and **HTTP/2** fingerprint of Chrome
+  (`chrome152`, verified to match Chrome 158);
+* the real Chrome `User-Agent`;
+* Chrome's exact header set **and header order**;
+* the `priority: u=N, i` header and the matching HTTP/2 `PRIORITY` weight.
+
+## Install
+
+```bash
+uv add its-a-me-chrome         # from a git/path source
+```
+
+## Quick start
+
+```python
+import its_a_me_chrome
+
+# Download a file (streamed to disk, written atomically)
+result = its_a_me_chrome.download("https://example.com/cat.jpg", "cat.jpg")
+print(result.path, result.size)
+
+# Load a page as a top-level navigation would
+page = its_a_me_chrome.get("https://example.com", context="document")
+print(page.text[:200])
+
+# Call a JSON API
+data = its_a_me_chrome.post("https://api.example.com/search",
+                     json={"q": "cats"},
+                     headers={"x-api-key": token}).json()
+```
+
+### Reusing a session
+
+A `Client` keeps connections and cookies between requests, like one browser
+tab. Defaults you pass to it apply to every call and can be overridden per
+call.
+
+```python
+with its_a_me_chrome.Client(referer="https://example.com/") as client:
+    client.download(url1, "a.jpg")
+    client.download(url2, "downloads/")       # filename from server or URL
+    body = client.fetch(url3)                 # bytes, nothing written
+    data = client.get(api_url, params={"page": 2}).json()
+```
+
+### Errors
+
+All errors derive from `its_a_me_chrome.ItsAMeChromeError`:
+
+| exception     | when                                                        |
+|---------------|-------------------------------------------------------------|
+| `RequestError`| DNS, TLS, connection failures                               |
+| `Timeout`     | the request took longer than `timeout` (a `RequestError`)   |
+| `HTTPError`   | non-2xx status; `.status_code`, `.url`, and `.response`     |
+
+Non-2xx responses raise by default. Pass `raise_for_status=False` to get
+the response back instead, then check `.ok`. For `request`/`get`/..., the
+error carries the full response, so the error body is not lost:
+
+```python
+try:
+    its_a_me_chrome.get(url)
+except its_a_me_chrome.HTTPError as err:
+    print(err.status_code, err.response.text)
+```
+
+`download()` raises `FileExistsError` **before sending anything** if the
+target file exists, unless you pass `overwrite=True`.
+
+## Request contexts
+
+`context=` sets the `Sec-Fetch-*` / `Accept` headers and the priority to match
+how Chrome tags each resource type:
+
+| context    | `Sec-Fetch-Dest` | `priority` | default for                         |
+|------------|------------------|------------|-------------------------------------|
+| `image`    | `image`          | `u=2, i`   | `download()`, `fetch()`             |
+| `document` | `document`       | `u=0, i`   | — (use for HTML pages)              |
+| `script`   | `script`         | `u=2, i`   |                                     |
+| `style`    | `style`          | `u=2, i`   |                                     |
+| `font`     | `font`           | `u=3, i`   |                                     |
+| `fetch`    | `empty`          | `u=3, i`   | `request()`, `get()`, `post()`, ... |
+| `generic`  | `empty`          | `u=3, i`   |                                     |
+
+Setting `Client(context=...)` makes that context the default for every call
+on that client.
+
+## API
+
+One-shot functions (each opens and closes its own session):
+
+* `download(url, path, *, context, referer, headers, params, overwrite, raise_for_status, profile, verify, timeout, proxy) -> DownloadResult`
+* `fetch(url, *, context, referer, headers, params, raise_for_status, profile, verify, timeout, proxy) -> bytes`
+* `request(method, url, *, params, data, json, context, referer, headers, raise_for_status, allow_redirects, profile, verify, timeout, proxy) -> Response`
+* `get`, `post`, `put`, `patch`, `delete`, `head`, `options` — same options as `request`
+
+`Client(profile=None, *, context, referer, verify, timeout, proxy, headers)` has
+the same methods; their options override the client's defaults.
+
+Results (`Response` and `DownloadResult` have these in common):
+
+* `.url` (final URL after redirects), `.requested_url`
+* `.status_code`, `.reason`, `.ok`, `.raise_for_status()`
+* `.headers` — case-insensitive; `.headers.get_list("set-cookie")` for repeated headers
+* `.content_type`, `.http_version`, `.elapsed` (seconds), `.context`, `.profile`
+
+`Response` adds `.method`, `.content` / `.body` (bytes), `.encoding`,
+`.text`, `.json()`. `DownloadResult` adds `.path` and `.size`.
+
+`ChromeProfile(version, impersonate, platform, accept_language, accept_encoding)`
+chooses the Chrome being impersonated.
+
+> `ChromeDownloader` is the former name of `Client` and still works.
+
+## Examples
+
+```bash
+uv run python examples/download.py <URL> <OUTPUT> [--context image] [--referer ...]
+```
+
+```bash
+uv run python examples/reuse_session.py URL [URL ...] --outdir /tmp
+```
+
+```bash
+uv run python examples/request.py <URL> [--context document] [--method POST] [--json '{"q":1}']
+```
+
+Against a self-signed host, add `--insecure`.
+
+## Development
+
+```bash
+uv run pytest
+```
+
+The tests run against a local HTTP server and need no network access.
