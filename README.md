@@ -1,5 +1,9 @@
 # its-a-me-chrome
 
+[![PyPI](https://img.shields.io/pypi/v/its-a-me-chrome)](https://pypi.org/project/its-a-me-chrome/)
+[![Python versions](https://img.shields.io/pypi/pyversions/its-a-me-chrome)](https://pypi.org/project/its-a-me-chrome/)
+[![License](https://img.shields.io/pypi/l/its-a-me-chrome)](https://github.com/bertrandom/its-a-me-chrome/blob/main/LICENSE)
+
 <p align="center">
   <img src="https://raw.githubusercontent.com/bertrandom/its-a-me-chrome/main/assets/chrome.jpg" alt="A cartoon Chrome logo in a red cap and overalls, holding a wrench, says &quot;It's-a me, Chrome!&quot; in a pixel-art desert with a T-rex and pterodactyls" width="830">
 </p>
@@ -18,9 +22,19 @@ fingerprint of a **real Chrome browser**.
 
 ## Install
 
+Available on [PyPI](https://pypi.org/project/its-a-me-chrome/):
+
 ```bash
-uv add its-a-me-chrome         # from a git/path source
+pip install its-a-me-chrome
 ```
+
+or with uv:
+
+```bash
+uv add its-a-me-chrome
+```
+
+Requires Python 3.10+.
 
 ## Quick start
 
