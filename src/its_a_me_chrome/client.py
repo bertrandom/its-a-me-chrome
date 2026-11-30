@@ -107,11 +107,22 @@ class Timeout(RequestError):
 class HTTPError(ItsAMeChromeError):
     """The server answered with a non-2xx status code.
 
-    ``response`` holds the full :class:`Response` (including the error body)
-    when the error came from :meth:`Client.request`; it is ``None`` for
-    downloads, whose body is never read. ``headers`` holds the response
-    headers in both cases (e.g. to read a 429's ``Retry-After``).
+    ``headers`` holds the response headers and ``content``/``text`` the
+    response body, for every call (e.g. to read a 429's ``Retry-After`` or
+    the server's explanation). For downloads, at most
+    ``ERROR_BODY_LIMIT`` bytes of the body are kept, since an error body is
+    never written to disk; ``body_truncated`` says whether more was sent.
+
+    ``response`` holds the full :class:`Response` when the error came from
+    :meth:`Client.request`; it is ``None`` for downloads.
+
+    ``str(err)`` ends with the start of a short plain-text or JSON body
+    (``HTTP 429 for https://...: Rate limited``) so it shows up in
+    tracebacks.
     """
+
+    #: Most bytes of an error body that a download keeps.
+    ERROR_BODY_LIMIT = 64 * 1024
 
     def __init__(
         self,
@@ -120,17 +131,60 @@ class HTTPError(ItsAMeChromeError):
         url: str,
         response: "Response | None" = None,
         headers: Headers | None = None,
+        content: bytes | None = None,
+        body_truncated: bool = False,
     ):
-        status = f"HTTP {status_code} {reason}" if reason else \
-            f"HTTP {status_code}"
-        super().__init__(f"{status} for {url}")
+        if headers is None:
+            headers = response.headers if response is not None else Headers()
+        if content is None:
+            content = response.content if response is not None else b""
         self.status_code = status_code
         self.reason = reason
         self.url = url
         self.response = response
-        if headers is None:
-            headers = response.headers if response is not None else Headers()
         self.headers = headers
+        self.content = content
+        self.body_truncated = body_truncated
+
+        message = f"HTTP {status_code} {reason}" if reason else \
+            f"HTTP {status_code}"
+        message += f" for {url}"
+        snippet = self._snippet()
+        if snippet:
+            message += f": {snippet}"
+        super().__init__(message)
+
+    @property
+    def body(self) -> bytes:
+        """Alias for :attr:`content`."""
+        return self.content
+
+    @property
+    def text(self) -> str:
+        """The body decoded with the declared charset (UTF-8 fallback)."""
+        return _decode(self.content, self.headers.get("content-type"))
+
+    def _snippet(self, limit: int = 200) -> str:
+        """The start of the body, if it is short readable text or JSON."""
+        if not self.content:
+            return ""
+        ctype = (self.headers.get("content-type") or "").lower()
+        if ctype and not (ctype.startswith("text/plain") or "json" in ctype):
+            return ""
+        text = " ".join(self.text.split())
+        if not text.isprintable():
+            return ""
+        return text if len(text) <= limit else text[:limit - 3] + "..."
+
+
+def _decode(content: bytes, content_type: str | None) -> str:
+    """Decode ``content`` with the charset in ``content_type``, else UTF-8."""
+    match = _CHARSET.search(content_type or "")
+    try:
+        return content.decode(match.group(1) if match else "utf-8",
+                              errors="replace")
+    except LookupError:  # unknown charset name
+        return content.decode("utf-8", errors="replace")
 
 
 # --------------------------------------------------------------------------- #
@@ -171,8 +225,15 @@ class DownloadResult(_Result):
     def raise_for_status(self) -> "DownloadResult":
         """Raise :class:`HTTPError` if the status code is not 2xx."""
         if not self.ok:
+            limit = HTTPError.ERROR_BODY_LIMIT
+            try:
+                with open(self.path, "rb") as handle:
+                    content = handle.read(limit + 1)
+            except OSError:
+                content = b""
             raise HTTPError(self.status_code, self.reason, self.url,
-                            headers=self.headers)
+                            headers=self.headers, content=content[:limit],
+                            body_truncated=len(content) > limit)
         return self
 
     def __repr__(self) -> str:
@@ -203,11 +264,7 @@ class Response(_Result):
     @property
     def text(self) -> str:
         """The body decoded with the declared charset (UTF-8 fallback)."""
-        try:
-            return self.content.decode(self.encoding or "utf-8",
-                                       errors="replace")
-        except LookupError:  # unknown charset name
-            return self.content.decode("utf-8", errors="replace")
+        return _decode(self.content, self.content_type)
 
     def json(self, **kwargs: Any) -> Any:
         """Parse the body as JSON (accepts :func:`json.loads` keyword args)."""
@@ -238,6 +295,24 @@ def _filename_from(url: str, response: Any) -> str:
             if name:
                 return name
     return os.path.basename(unquote(urlsplit(url).path)) or "download"
+
+
+def _read_capped(response: Any, limit: int) -> tuple[bytes, bool]:
+    """Read at most ``limit`` bytes of a streamed body.
+
+    Returns the bytes and whether the body was longer. A body that fails to
+    arrive is not worth hiding the HTTP error for, so read errors just end
+    the read.
+    """
+    buf = bytearray()
+    try:
+        for chunk in response.iter_content():
+            buf += chunk
+            if len(buf) > limit:
+                return bytes(buf[:limit]), True
+    except CurlError:
+        pass
+    return bytes(buf), False
 
 
 def _http_version(response: Any) -> str:
@@ -429,9 +504,12 @@ class Client:
         try:
             status = response.status_code
             if raise_for_status and not 200 <= status < 300:
+                content, truncated = _read_capped(
+                    response, HTTPError.ERROR_BODY_LIMIT)
                 raise HTTPError(status, response.reason or "",
                                 str(response.url or url),
-                                headers=response.headers)
+                                headers=response.headers, content=content,
+                                body_truncated=truncated)
 
             if dest.is_dir():
                 dest = dest / _filename_from(str(response.url or url),

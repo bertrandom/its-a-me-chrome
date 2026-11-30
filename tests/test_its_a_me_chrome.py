@@ -64,6 +64,15 @@ class _Handler(BaseHTTPRequestHandler):
                        headers=[("Content-Type", "application/json")])
         elif path == "/limited":
             self._send(429, b"slow down", headers=[("Retry-After", "7")])
+        elif path == "/blocked":
+            self._send(429, b"Rate limited - CIDR range blocked",
+                       headers=[("Content-Type", "text/plain")])
+        elif path == "/big-error":
+            self._send(503, b"x" * (HTTPError.ERROR_BODY_LIMIT + 10),
+                       headers=[("Content-Type", "text/plain")])
+        elif path == "/html-error":
+            self._send(500, b"<html><body>oops</body></html>",
+                       headers=[("Content-Type", "text/html")])
         elif path == "/latin1":
             self._send(body="café".encode("latin-1"), headers=[
                 ("Content-Type", "text/plain; charset=ISO-8859-1")])
@@ -389,6 +398,44 @@ def test_http_error_carries_headers(base, tmp_path: Path):
     with pytest.raises(HTTPError) as info:
         its_a_me_chrome.get(f"{base}/limited")
     assert info.value.headers["retry-after"] == "7"
+
+
+def test_http_error_carries_body(base, tmp_path: Path):
+    for call in (
+        lambda: its_a_me_chrome.download(f"{base}/blocked", tmp_path / "x"),
+        lambda: its_a_me_chrome.get(f"{base}/blocked"),
+    ):
+        with pytest.raises(HTTPError) as info:
+            call()
+        err = info.value
+        assert err.content == b"Rate limited - CIDR range blocked"
+        assert err.text == "Rate limited - CIDR range blocked"
+        assert not err.body_truncated
+        assert str(err).endswith(": Rate limited - CIDR range blocked")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_download_error_body_is_capped(base, tmp_path: Path):
+    with pytest.raises(HTTPError) as info:
+        its_a_me_chrome.download(f"{base}/big-error", tmp_path / "x")
+    assert len(info.value.content) == HTTPError.ERROR_BODY_LIMIT
+    assert info.value.body_truncated
+    assert str(info.value).endswith("...")
+
+
+def test_html_error_body_kept_out_of_message(base):
+    with pytest.raises(HTTPError) as info:
+        its_a_me_chrome.get(f"{base}/html-error")
+    assert "oops" in info.value.text
+    assert "oops" not in str(info.value)
+
+
+def test_download_result_raise_for_status_carries_body(base, tmp_path: Path):
+    result = its_a_me_chrome.download(f"{base}/blocked", tmp_path / "x",
+                                      raise_for_status=False)
+    with pytest.raises(HTTPError) as info:
+        result.raise_for_status()
+    assert info.value.text == "Rate limited - CIDR range blocked"
 
 
 def test_backwards_compatible_name():

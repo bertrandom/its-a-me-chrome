@@ -77,7 +77,7 @@ All errors derive from `its_a_me_chrome.ItsAMeChromeError`:
 |---------------|-------------------------------------------------------------|
 | `RequestError`| DNS, TLS, connection failures                               |
 | `Timeout`     | the request took longer than `timeout` (a `RequestError`)   |
-| `HTTPError`   | non-2xx status; `.status_code`, `.url`, `.headers`, `.response` |
+| `HTTPError`   | non-2xx status; `.status_code`, `.url`, `.headers`, `.content`/`.text`, `.response` |
 
 Non-2xx responses raise by default. Pass `raise_for_status=False` to get
 the response back instead, then check `.ok`. For `request`/`get`/..., the
@@ -90,9 +90,10 @@ except its_a_me_chrome.HTTPError as err:
     print(err.status_code, err.response.text)
 ```
 
-`err.headers` holds the response headers for every call, downloads
-included (where `err.response` is `None`), so a 429's `Retry-After` is
-always readable:
+`err.headers` and `err.content` / `err.text` hold the response headers
+and body for every call, downloads included (where `err.response` is
+`None`). So a 429's `Retry-After` and the server's explanation are always
+readable:
 
 ```python
 try:
@@ -100,6 +101,16 @@ try:
 except its_a_me_chrome.HTTPError as err:
     if err.status_code == 429:
         wait = err.headers.get("retry-after")
+        print(err.text)  # e.g. "Rate limited - CIDR range blocked"
+```
+
+A download keeps at most 64 KiB of an error body
+(`HTTPError.ERROR_BODY_LIMIT`); `err.body_truncated` is `True` if the server
+sent more. A short plain-text or JSON body is also added to the message, so
+it appears in tracebacks:
+
+```
+its_a_me_chrome.client.HTTPError: HTTP 429 for https://...: Rate limited - CIDR range blocked
 ```
 
 `download()` raises `FileExistsError` **before sending anything** if the
