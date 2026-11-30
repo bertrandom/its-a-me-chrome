@@ -93,6 +93,12 @@ how Chrome tags each resource type:
 Setting `Client(context=...)` makes that context the default for every call
 on that client.
 
+When you pass `referer=`, `Sec-Fetch-Site` is worked out from the referer and
+the request URL (`same-origin`, `same-site` or `cross-site`), as Chrome does.
+Without one, a `document` request is sent as `none`, like a URL typed into the
+address bar. `cache-control: max-age=0`, which Chrome sends only on reload, is
+not sent.
+
 ## API
 
 One-shot functions (each opens and closes its own session):

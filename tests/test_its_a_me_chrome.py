@@ -98,6 +98,54 @@ def test_extra_headers_replace_in_place():
     assert names[-1] == "x-a"
 
 
+def _header(headers, name):
+    return dict((n.lower(), v) for n, v in headers).get(name)
+
+
+def test_document_headers_skip_cache_control_unless_reload():
+    plain = build_headers(ChromeProfile(), "document")
+    assert _header(plain, "cache-control") is None
+    assert plain[0][0] == "sec-ch-ua"
+    reload = build_headers(ChromeProfile(), "document", reload=True)
+    assert reload[0] == ("cache-control", "max-age=0")
+
+
+def test_document_without_referer_is_site_none():
+    headers = build_headers(ChromeProfile(), "document",
+                            url="https://localhost:8443/")
+    assert _header(headers, "sec-fetch-site") == "none"
+
+
+@pytest.mark.parametrize("referer, url, site", [
+    ("https://localhost:8443/results", "https://localhost:8443/",
+     "same-origin"),
+    ("https://example.com/a", "https://example.com:443/b", "same-origin"),
+    ("https://www.example.com/", "https://cdn.example.com/x", "same-site"),
+    ("http://example.com/", "https://example.com/", "cross-site"),
+    ("https://localhost:8443/", "https://localhost:9000/", "same-site"),
+    ("https://other.org/", "https://example.com/", "cross-site"),
+    ("https://127.0.0.1/", "https://127.0.0.2/", "cross-site"),
+])
+def test_site_derived_from_referer_and_url(referer, url, site):
+    headers = build_headers(ChromeProfile(), "document", referer=referer,
+                            url=url)
+    assert _header(headers, "sec-fetch-site") == site
+
+
+def test_explicit_site_wins_over_derived():
+    headers = build_headers(ChromeProfile(), "image", site="same-site",
+                            referer="https://a.org/", url="https://b.org/")
+    assert _header(headers, "sec-fetch-site") == "same-site"
+
+
+def test_client_sends_derived_site(base):
+    resp = its_a_me_chrome.get(f"{base}/echo", context="document",
+                               referer=f"{base}/results")
+    sent = _sent_headers(resp)
+    assert ["sec-fetch-site", "same-origin"] in sent
+    assert "cache-control" not in [n for n, _ in sent]
+
+
 def test_unknown_context_lists_choices():
     with pytest.raises(ValueError, match="choose one of: image, document"):
         build_headers(ChromeProfile(), "picture")  # type: ignore[arg-type]

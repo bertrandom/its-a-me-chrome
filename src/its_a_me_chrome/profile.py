@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from typing import Literal, Mapping, Sequence
+from urllib.parse import urlsplit
 
 from curl_cffi.requests.utils import ExtraFingerprints
 
@@ -109,6 +110,42 @@ def weight_for_priority(priority: str) -> int:
     return URGENCY_WEIGHT.get(int(match.group(1)), 256) if match else 256
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _origin(url: str) -> tuple[str, str, int | None]:
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower()
+    return scheme, host, parts.port or _DEFAULT_PORTS.get(scheme)
+
+
+def _site_key(host: str) -> str:
+    """Approximate the registrable domain ("site") of ``host``.
+
+    Uses the last two DNS labels. IP addresses and single-label hosts such as
+    ``localhost`` are their own site. Multi-part public suffixes
+    (``co.uk``) are not special-cased; pass ``site=`` explicitly for those.
+    """
+    if ":" in host or host.replace(".", "").isdigit():
+        return host
+    labels = host.split(".")
+    return ".".join(labels[-2:])
+
+
+def fetch_site(referer: str, url: str) -> str:
+    """The ``Sec-Fetch-Site`` value Chrome sends for ``url`` from ``referer``.
+
+    Returns ``same-origin``, ``same-site`` or ``cross-site``.
+    """
+    ref, target = _origin(referer), _origin(url)
+    if ref == target:
+        return "same-origin"
+    if ref[0] == target[0] and _site_key(ref[1]) == _site_key(target[1]):
+        return "same-site"
+    return "cross-site"
+
+
 def _override(
     headers: list[tuple[str, str]], extra: Mapping[str, str]
 ) -> list[tuple[str, str]]:
@@ -132,10 +169,16 @@ def build_headers(
     site: str | None = None,
     accept: str | None = None,
     priority: str | None = None,
+    url: str | None = None,
+    reload: bool = False,
 ) -> list[tuple[str, str]]:
     """Build Chrome's ordered header list for the given context.
 
-    ``site``/``accept``/``priority`` override the context defaults.
+    ``site``/``accept``/``priority`` override the context defaults. When
+    ``site`` is not given but both ``referer`` and ``url`` are, it is derived
+    from them the way Chrome does (``same-origin``/``same-site``/
+    ``cross-site``). ``reload=True`` adds the ``cache-control: max-age=0``
+    Chrome sends only when a page is reloaded.
     ``extra`` headers replace matching ones in place and append the rest.
     """
     spec = CONTEXTS.get(context)  # type: ignore[call-overload]
@@ -144,13 +187,15 @@ def build_headers(
             f"unknown context {context!r}; choose one of: "
             f"{', '.join(CONTEXTS)}")
 
+    if site is None and referer and url:
+        site = fetch_site(referer, url)
     site = site or spec.site
     accept = accept or spec.accept
     priority = priority or spec.priority
 
     if spec.navigation:
-        headers = [
-            ("cache-control", "max-age=0"),
+        headers = [("cache-control", "max-age=0")] if reload else []
+        headers += [
             ("sec-ch-ua", profile.client_hints),
             ("sec-ch-ua-mobile", "?0"),
             ("sec-ch-ua-platform", profile.sec_ch_ua_platform),

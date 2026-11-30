@@ -328,6 +328,7 @@ class Client:
         timeout = self.timeout if timeout is None else timeout
 
         ordered = build_headers(self.profile, context, referer=referer,
+                                url=url,
                                 extra={**self.headers, **(headers or {})})
         priority = dict(ordered).get("priority", "u=2, i")
 
