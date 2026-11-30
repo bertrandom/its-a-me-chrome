@@ -46,10 +46,13 @@ dev = [
 testpaths = ["tests"]
 filterwarnings = ["ignore:Extra fingerprints were altered"]
 
-# Local development only (not part of the published package): on macOS, use
-# the curl_cffi built on the curl-impersonate chrome158-tls patch, which can
-# send Chrome 158's full ClientHello. Other platforms use curl_cffi from PyPI
-# and emit TLSFingerprintWarning. See "Full Chrome 158 ClientHello" in the
-# README for how the wheel is built.
+# Local use only (not part of the published package): use the curl_cffi built
+# on the curl-impersonate chrome158-tls patch, which can send Chrome 158's
+# full ClientHello, on macOS arm64 and Linux x86_64. Other platforms use
+# curl_cffi from PyPI and emit TLSFingerprintWarning. See "Full Chrome 158
+# ClientHello" in the README for how the wheels are built.
 [tool.uv.sources]
-curl-cffi = { path = "../curl_cffi/dist/curl_cffi-0.17.0-cp310-abi3-macosx_26_0_arm64.whl", marker = "sys_platform == 'darwin'" }
+curl-cffi = [
+    { path = "../curl_cffi/dist/curl_cffi-0.17.0-cp310-abi3-macosx_26_0_arm64.whl", marker = "sys_platform == 'darwin' and platform_machine == 'arm64'" },
+    { path = "../curl_cffi/dist/curl_cffi-0.17.0-cp310-abi3-linux_x86_64.whl", marker = "sys_platform == 'linux' and platform_machine == 'x86_64'" },
+]

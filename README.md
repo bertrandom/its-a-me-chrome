@@ -216,9 +216,13 @@ cp -R ../curl-impersonate/install/include/curl include/curl
 IMPERSONATE_BUILD_DIR=$PWD/../curl-impersonate/cffi-lib uv build --wheel
 ```
 
+For Linux x86_64, `scripts/build-curl-cffi-linux.sh` does the same inside an
+Ubuntu 24.04 Docker container (see the comment at its top for the `docker
+run` command). The wheel needs glibc 2.39 or newer.
+
 In this repository, `[tool.uv.sources]` in `pyproject.toml` points uv at
-that wheel on macOS (local development only; the published package depends
-on `curl-cffi` from PyPI as usual).
+those wheels on macOS arm64 and Linux x86_64 (local use only; the published
+package depends on `curl-cffi` from PyPI as usual).
 
 ## API
 
