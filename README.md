@@ -1,5 +1,9 @@
 # its-a-me-chrome
 
+<p align="center">
+  <img src="assets/chrome.jpg" alt="A cartoon Chrome logo in a red cap and overalls, holding a wrench, says &quot;It's-a me, Chrome!&quot; in a pixel-art desert with a T-rex and pterodactyls" width="830">
+</p>
+
 Fetch URLs — download files, load pages, call APIs — with the network
 fingerprint of a **real Chrome browser**.
 
