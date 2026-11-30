@@ -3,6 +3,8 @@ name = "its-a-me-chrome"
 version = "0.1.0"
 description = "Download files, retrieve pages and call APIs with a real-Chrome network fingerprint"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "Bertrand Fan", email = "bert@bert.org" }
 ]
