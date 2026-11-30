@@ -27,7 +27,7 @@ from curl_cffi.requests import Headers
 from curl_cffi.requests import exceptions as _curl_exc
 
 from .profile import (ChromeProfile, Context, build_extra_fingerprint,
-                      build_headers)
+                      build_headers, get_snapshot, warn_if_stale)
 
 # We tune the HTTP/2 fingerprint on top of the impersonation profile on
 # purpose; curl_cffi warns about that on every request.
@@ -50,6 +50,7 @@ if TYPE_CHECKING:
 
     class _OneShotOptions(_CallOptions, total=False):
         profile: Optional[ChromeProfile]
+        snapshot: Optional[str]
         verify: bool
         proxy: Optional[str]
 
@@ -248,6 +249,13 @@ class Client:
     ----------
     profile:
         The :class:`ChromeProfile` to impersonate (version, platform, ...).
+        Mutually exclusive with ``snapshot``.
+    snapshot:
+        Name of the snapshot to impersonate. ``"latest"`` (the default)
+        follows Chrome as this library is updated; a date such as
+        ``"20261129"`` pins the exact headers and fingerprint, which then
+        stay the same in every later release. A pin older than a year emits
+        :class:`SnapshotAgeWarning`.
     context:
         Default Chrome request context for every call: ``image``,
         ``document``, ``script``, ``style``, ``font``, ``fetch`` or
@@ -273,6 +281,7 @@ class Client:
         self,
         profile: ChromeProfile | None = None,
         *,
+        snapshot: str | None = None,
         context: Context | None = None,
         referer: str | None = None,
         verify: bool = True,
@@ -281,7 +290,13 @@ class Client:
         chunk_size: int = 65536,
         headers: Mapping[str, str] | None = None,
     ):
-        self.profile = profile or ChromeProfile()
+        if profile is not None and snapshot is not None:
+            raise ValueError("pass either profile= or snapshot=, not both")
+        if profile is None:
+            profile = get_snapshot(snapshot or "latest")
+            if snapshot is not None:
+                warn_if_stale(snapshot, stacklevel=2)
+        self.profile = profile
         self.context = context
         self.referer = referer
         self.verify = verify
@@ -292,7 +307,8 @@ class Client:
         self._session = requests.Session()
 
     def __repr__(self) -> str:
-        return (f"{type(self).__name__}(impersonate="
+        return (f"{type(self).__name__}(snapshot="
+                f"{self.profile.snapshot!r}, impersonate="
                 f"{self.profile.impersonate!r}, context={self.context!r})")
 
     # -- lifecycle ---------------------------------------------------------- #
@@ -343,7 +359,8 @@ class Client:
                 headers=ordered,
                 impersonate=self.profile.impersonate,
                 default_headers=False,
-                extra_fp=build_extra_fingerprint(ordered, priority),
+                extra_fp=build_extra_fingerprint(
+                    ordered, priority, self.profile.urgency_weight),
                 verify=self.verify,
                 timeout=timeout,
                 proxy=self.proxy,
@@ -535,6 +552,7 @@ def download(
     path: str | os.PathLike[str],
     *,
     profile: ChromeProfile | None = None,
+    snapshot: str | None = None,
     context: Context = _DOWNLOAD_CONTEXT,
     referer: str | None = None,
     headers: Mapping[str, str] | None = None,
@@ -551,8 +569,8 @@ def download(
     >>> result = download("https://example.com/cat.jpg", "cat.jpg")
     >>> result.path, result.size
     """
-    with Client(profile, verify=verify, timeout=timeout, proxy=proxy,
-                chunk_size=chunk_size) as client:
+    with Client(profile, snapshot=snapshot, verify=verify, timeout=timeout,
+                proxy=proxy, chunk_size=chunk_size) as client:
         return client.download(
             url, path, context=context, referer=referer, headers=headers,
             params=params, overwrite=overwrite,
@@ -563,6 +581,7 @@ def fetch(
     url: str,
     *,
     profile: ChromeProfile | None = None,
+    snapshot: str | None = None,
     context: Context = _DOWNLOAD_CONTEXT,
     referer: str | None = None,
     headers: Mapping[str, str] | None = None,
@@ -573,7 +592,7 @@ def fetch(
     raise_for_status: bool = True,
 ) -> bytes:
     """Return the body of ``url`` as bytes, fetched in a one-off session."""
-    with Client(profile, verify=verify, timeout=timeout,
+    with Client(profile, snapshot=snapshot, verify=verify, timeout=timeout,
                 proxy=proxy) as client:
         return client.fetch(
             url, context=context, referer=referer, headers=headers,
@@ -588,6 +607,7 @@ def request(
     data: Any = None,
     json: Any = None,
     profile: ChromeProfile | None = None,
+    snapshot: str | None = None,
     context: Context | None = None,
     referer: str | None = None,
     headers: Mapping[str, str] | None = None,
@@ -606,7 +626,7 @@ def request(
     >>> page.status_code, page.text[:15]
     (200, '<!doctype html>')
     """
-    with Client(profile, verify=verify, proxy=proxy,
+    with Client(profile, snapshot=snapshot, verify=verify, proxy=proxy,
                 timeout=30.0 if timeout is None else timeout) as client:
         return client.request(
             method, url, params=params, data=data, json=json,

@@ -8,106 +8,146 @@ This reproduces what a real (headful) Chrome puts on the wire:
 * Chrome's exact header set and header *order*;
 * the ``priority: u=N, i`` header and the matching HTTP/2 ``PRIORITY`` weight.
 
-The header order and priority mapping were verified against a real Chrome 158
-using a TLS/HTTP-2 inspector.
+All of that is captured in dated *snapshots* (see :func:`get_snapshot`).
+``"latest"`` follows Chrome as this library is updated; a dated snapshot such
+as ``"20261129"`` stays byte-for-byte the same in every later release.
 """
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+import warnings
+from dataclasses import dataclass, field
+from datetime import date
+from types import MappingProxyType
 from typing import Literal, Mapping, Sequence
 from urllib.parse import urlsplit
 
 from curl_cffi.requests.utils import ExtraFingerprints
+
+from ._snapshots import LATEST, REGISTRY, ContextSpec
+
+_ContextSpec = ContextSpec  # former private name
 
 #: The request contexts Chrome distinguishes (see :data:`CONTEXTS`).
 Context = Literal[
     "image", "document", "script", "style", "font", "fetch", "generic"
 ]
 
+#: Name of the snapshot ``"latest"`` resolves to in this release.
+LATEST_SNAPSHOT: str = LATEST
+
+_LATEST = REGISTRY[LATEST]
+
 #: Chrome maps the RFC 9218 urgency (``u=N``) onto the legacy HTTP/2
-#: ``PRIORITY`` frame weight. Measured against a real Chrome 158:
-#: navigation (u=0) -> 256, favicon (u=1) -> 220, image (u=2) -> 183.
-URGENCY_WEIGHT: dict[int, int] = {
-    0: 256, 1: 220, 2: 183, 3: 147, 4: 110, 5: 73, 6: 37, 7: 0,
-}
+#: ``PRIORITY`` frame weight (values of the latest snapshot).
+URGENCY_WEIGHT: Mapping[int, int] = _LATEST["urgency_weight"]
 
-DEFAULT_VERSION = "158"
-DEFAULT_IMPERSONATE = "chrome152"
+#: Supported request contexts and the Chrome fetch metadata they imply
+#: (values of the latest snapshot).
+CONTEXTS: Mapping[Context, ContextSpec] = _LATEST["contexts"]
 
-_IMAGE_ACCEPT = (
-    "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,"
-    "image/*,*/*;q=0.8"
-)
-_DOCUMENT_ACCEPT = (
-    "text/html,application/xhtml+xml,application/xml;q=0.9,"
-    "image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,"
-    "application/signed-exchange;v=b3;q=0.7"
-)
+DEFAULT_VERSION: str = _LATEST["version"]
+DEFAULT_IMPERSONATE: str = _LATEST["impersonate"]
+
+#: A pinned snapshot older than this triggers :class:`SnapshotAgeWarning`.
+STALE_AFTER_DAYS = 365
+
+
+class SnapshotAgeWarning(UserWarning):
+    """A pinned snapshot is old enough that servers may find it suspicious."""
 
 
 @dataclass(frozen=True)
 class ChromeProfile:
-    """Parameters of the Chrome instance being impersonated."""
+    """Everything about the Chrome instance being impersonated.
+
+    ``ChromeProfile()`` is the latest snapshot. Use :func:`get_snapshot` to
+    pin a dated one, and :func:`dataclasses.replace` to adjust a field::
+
+        replace(get_snapshot("20261129"), accept_language="fr-FR,fr;q=0.9")
+    """
 
     version: str = DEFAULT_VERSION
     impersonate: str = DEFAULT_IMPERSONATE
-    platform: str = "macOS"
-    accept_language: str = "en-US,en;q=0.9"
-    accept_encoding: str = "gzip, deflate, br, zstd"
+    platform: str = _LATEST["platform"]
+    accept_language: str = _LATEST["accept_language"]
+    accept_encoding: str = _LATEST["accept_encoding"]
+    user_agent_format: str = _LATEST["user_agent_format"]
+    client_hints_format: str = _LATEST["client_hints_format"]
+    contexts: Mapping[str, ContextSpec] = field(
+        default_factory=lambda: _LATEST["contexts"], hash=False, repr=False)
+    urgency_weight: Mapping[int, int] = field(
+        default_factory=lambda: _LATEST["urgency_weight"], hash=False,
+        repr=False)
+    navigation_headers: tuple[str, ...] = field(
+        default=_LATEST["navigation_headers"], repr=False)
+    subresource_headers: tuple[str, ...] = field(
+        default=_LATEST["subresource_headers"], repr=False)
+    snapshot: str = LATEST
+    """Name of the snapshot this profile comes from."""
 
     @property
     def user_agent(self) -> str:
-        return (
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) "
-            f"Chrome/{self.version}.0.0.0 Safari/537.36"
-        )
+        return self.user_agent_format.format(version=self.version)
 
     @property
     def client_hints(self) -> str:
-        v = self.version
-        return (
-            f'"Chromium";v="{v}", "Not.A/Brand";v="24", '
-            f'"Google Chrome";v="{v}"'
-        )
+        return self.client_hints_format.format(version=self.version)
 
     @property
     def sec_ch_ua_platform(self) -> str:
         return f'"{self.platform}"'
 
 
-@dataclass(frozen=True)
-class _ContextSpec:
-    accept: str
-    dest: str
-    mode: str
-    site: str
-    priority: str
-    storage_access: bool = False
-    navigation: bool = False
+#: Every released snapshot by name, as a :class:`ChromeProfile`.
+SNAPSHOTS: Mapping[str, ChromeProfile] = MappingProxyType({
+    name: ChromeProfile(snapshot=name, **data)
+    for name, data in REGISTRY.items()
+})
 
 
-#: Supported request contexts and the Chrome fetch metadata they imply.
-CONTEXTS: dict[Context, _ContextSpec] = {
-    "image": _ContextSpec(_IMAGE_ACCEPT, "image", "no-cors", "cross-site",
-                          "u=2, i", storage_access=True),
-    "document": _ContextSpec(_DOCUMENT_ACCEPT, "document", "navigate", "none",
-                             "u=0, i", navigation=True),
-    "script": _ContextSpec("*/*", "script", "no-cors", "cross-site", "u=2, i"),
-    "style": _ContextSpec("text/css,*/*;q=0.1", "style", "no-cors",
-                          "cross-site", "u=2, i"),
-    "font": _ContextSpec("*/*", "font", "cors", "cross-site", "u=3, i"),
-    "fetch": _ContextSpec("*/*", "empty", "cors", "cross-site", "u=3, i"),
-    "generic": _ContextSpec("*/*", "empty", "no-cors", "cross-site", "u=3, i"),
-}
+def _snapshot_date(name: str) -> date:
+    return date(int(name[:4]), int(name[4:6]), int(name[6:8]))
 
 
-def weight_for_priority(priority: str) -> int:
+def get_snapshot(name: str = "latest") -> ChromeProfile:
+    """Return the :class:`ChromeProfile` of snapshot ``name``.
+
+    ``"latest"`` is the newest snapshot in this release and changes when
+    the library is updated. A dated name (``"20261129"``) never changes.
+    """
+    resolved = LATEST if name == "latest" else str(name)
+    try:
+        return SNAPSHOTS[resolved]
+    except KeyError:
+        raise ValueError(
+            f"unknown snapshot {name!r}; this release has: "
+            f"{', '.join(SNAPSHOTS)} (or 'latest'). A newer snapshot may "
+            "need a newer its-a-me-chrome.") from None
+
+
+def warn_if_stale(name: str, *, today: date | None = None,
+                  stacklevel: int = 1) -> None:
+    """Warn with :class:`SnapshotAgeWarning` if pinned ``name`` is old."""
+    if name == "latest":
+        return
+    age = ((today or date.today()) - _snapshot_date(name)).days
+    if age > STALE_AFTER_DAYS:
+        warnings.warn(
+            f"snapshot {name!r} is {age} days old; servers may flag the "
+            f"Chrome {SNAPSHOTS[name].version} it sends. Consider a newer "
+            "snapshot or 'latest'.",
+            SnapshotAgeWarning, stacklevel=stacklevel + 1)
+
+
+def weight_for_priority(
+    priority: str, weights: Mapping[int, int] | None = None
+) -> int:
     """Return the HTTP/2 PRIORITY weight Chrome uses for ``priority``."""
+    weights = URGENCY_WEIGHT if weights is None else weights
     match = re.search(r"u=(\d)", priority)
-    return URGENCY_WEIGHT.get(int(match.group(1)), 256) if match else 256
+    return weights.get(int(match.group(1)), 256) if match else 256
 
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
@@ -181,11 +221,11 @@ def build_headers(
     Chrome sends only when a page is reloaded.
     ``extra`` headers replace matching ones in place and append the rest.
     """
-    spec = CONTEXTS.get(context)  # type: ignore[call-overload]
+    spec = profile.contexts.get(context)
     if spec is None:
         raise ValueError(
             f"unknown context {context!r}; choose one of: "
-            f"{', '.join(CONTEXTS)}")
+            f"{', '.join(profile.contexts)}")
 
     if site is None and referer and url:
         site = fetch_site(referer, url)
@@ -193,39 +233,33 @@ def build_headers(
     accept = accept or spec.accept
     priority = priority or spec.priority
 
-    if spec.navigation:
-        headers = [("cache-control", "max-age=0")] if reload else []
-        headers += [
-            ("sec-ch-ua", profile.client_hints),
-            ("sec-ch-ua-mobile", "?0"),
-            ("sec-ch-ua-platform", profile.sec_ch_ua_platform),
-            ("upgrade-insecure-requests", "1"),
-            ("user-agent", profile.user_agent),
-            ("accept", accept),
-            ("sec-fetch-site", site),
-            ("sec-fetch-mode", spec.mode),
-            ("sec-fetch-user", "?1"),
-            ("sec-fetch-dest", spec.dest),
-        ]
-    else:
-        headers = [
-            ("sec-ch-ua-platform", profile.sec_ch_ua_platform),
-            ("user-agent", profile.user_agent),
-            ("sec-ch-ua", profile.client_hints),
-            ("sec-ch-ua-mobile", "?0"),
-            ("accept", accept),
-            ("sec-fetch-site", site),
-            ("sec-fetch-mode", spec.mode),
-            ("sec-fetch-dest", spec.dest),
-        ]
-        if spec.storage_access and site == "cross-site":
-            headers.append(("sec-fetch-storage-access", "active"))
-
-    if referer:
-        headers.append(("referer", referer))
-    headers.append(("accept-encoding", profile.accept_encoding))
-    headers.append(("accept-language", profile.accept_language))
-    headers.append(("priority", priority))
+    # Values for every header Chrome may send; None means "not sent". The
+    # snapshot decides which of them appear for this context, and in what
+    # order.
+    values: dict[str, str | None] = {
+        "cache-control": "max-age=0" if reload else None,
+        "sec-ch-ua": profile.client_hints,
+        "sec-ch-ua-mobile": "?0",
+        "sec-ch-ua-platform": profile.sec_ch_ua_platform,
+        "upgrade-insecure-requests": "1",
+        "user-agent": profile.user_agent,
+        "accept": accept,
+        "sec-fetch-site": site,
+        "sec-fetch-mode": spec.mode,
+        "sec-fetch-user": "?1",
+        "sec-fetch-dest": spec.dest,
+        "sec-fetch-storage-access": (
+            "active" if spec.storage_access and site == "cross-site"
+            else None),
+        "referer": referer or None,
+        "accept-encoding": profile.accept_encoding,
+        "accept-language": profile.accept_language,
+        "priority": priority,
+    }
+    order = (profile.navigation_headers if spec.navigation
+             else profile.subresource_headers)
+    headers = [(name, value) for name in order
+               if (value := values[name]) is not None]
 
     if extra:
         headers = _override(headers, extra)
@@ -238,11 +272,12 @@ def header_order(headers: Sequence[tuple[str, str]]) -> str:
 
 
 def build_extra_fingerprint(
-    headers: Sequence[tuple[str, str]], priority: str
+    headers: Sequence[tuple[str, str]], priority: str,
+    weights: Mapping[int, int] | None = None,
 ) -> ExtraFingerprints:
     """Build the curl_cffi ``ExtraFingerprints`` for the given headers."""
     return ExtraFingerprints(
         header_order=header_order(headers),
-        http2_stream_weight=weight_for_priority(priority),
+        http2_stream_weight=weight_for_priority(priority, weights),
         http2_stream_exclusive=1,
     )

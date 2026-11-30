@@ -5,13 +5,18 @@ from __future__ import annotations
 import json
 import threading
 import time
+import warnings
+from dataclasses import fields, replace
+from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
 import its_a_me_chrome
-from its_a_me_chrome import ChromeProfile, Client, HTTPError, build_headers
+from its_a_me_chrome import (ChromeProfile, Client, HTTPError, SnapshotAgeWarning,
+                             build_headers, get_snapshot)
+from its_a_me_chrome.profile import warn_if_stale
 
 PAYLOAD = bytes(range(256)) * 1000
 
@@ -155,6 +160,117 @@ def test_user_agent_is_real_chrome():
     ua = ChromeProfile(version="158").user_agent
     assert "Chrome/158.0.0.0 " in ua
     assert "Headless" not in ua
+
+
+# -- snapshots -------------------------------------------------------------- #
+#: The exact bytes snapshot 20261129 must keep sending in every release.
+#: Never edit these; add a new snapshot instead.
+_PINNED_20261129 = {
+    "image": [
+        ("sec-ch-ua-platform", '"macOS"'),
+        ("user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+         "AppleWebKit/537.36 (KHTML, like Gecko) "
+         "Chrome/158.0.0.0 Safari/537.36"),
+        ("sec-ch-ua", '"Chromium";v="158", "Not.A/Brand";v="24", '
+         '"Google Chrome";v="158"'),
+        ("sec-ch-ua-mobile", "?0"),
+        ("accept", "image/jxl,image/avif,image/webp,image/apng,"
+         "image/svg+xml,image/*,*/*;q=0.8"),
+        ("sec-fetch-site", "cross-site"),
+        ("sec-fetch-mode", "no-cors"),
+        ("sec-fetch-dest", "image"),
+        ("sec-fetch-storage-access", "active"),
+        ("referer", "https://example.com/"),
+        ("accept-encoding", "gzip, deflate, br, zstd"),
+        ("accept-language", "en-US,en;q=0.9"),
+        ("priority", "u=2, i"),
+    ],
+    "document": [
+        ("cache-control", "max-age=0"),
+        ("sec-ch-ua", '"Chromium";v="158", "Not.A/Brand";v="24", '
+         '"Google Chrome";v="158"'),
+        ("sec-ch-ua-mobile", "?0"),
+        ("sec-ch-ua-platform", '"macOS"'),
+        ("upgrade-insecure-requests", "1"),
+        ("user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+         "AppleWebKit/537.36 (KHTML, like Gecko) "
+         "Chrome/158.0.0.0 Safari/537.36"),
+        ("accept", "text/html,application/xhtml+xml,application/xml;q=0.9,"
+         "image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,"
+         "application/signed-exchange;v=b3;q=0.7"),
+        ("sec-fetch-site", "cross-site"),
+        ("sec-fetch-mode", "navigate"),
+        ("sec-fetch-user", "?1"),
+        ("sec-fetch-dest", "document"),
+        ("referer", "https://example.com/"),
+        ("accept-encoding", "gzip, deflate, br, zstd"),
+        ("accept-language", "en-US,en;q=0.9"),
+        ("priority", "u=0, i"),
+    ],
+}
+
+
+@pytest.mark.parametrize("context", list(_PINNED_20261129))
+def test_pinned_snapshot_never_changes(context):
+    profile = get_snapshot("20261129")
+    headers = build_headers(profile, context, referer="https://example.com/",
+                            url="https://img.other.org/x", reload=True)
+    assert headers == _PINNED_20261129[context]
+    assert profile.impersonate == "chrome152"
+    assert dict(profile.urgency_weight) == {
+        0: 256, 1: 220, 2: 183, 3: 147, 4: 110, 5: 73, 6: 37, 7: 0}
+
+
+def test_every_snapshot_spells_out_every_field():
+    from its_a_me_chrome._snapshots import REGISTRY
+    wanted = {f.name for f in fields(ChromeProfile)} - {"snapshot"}
+    for name, data in REGISTRY.items():
+        assert set(data) == wanted, name
+        assert name.isdigit() and len(name) == 8, name
+
+
+def test_latest_resolves_to_a_dated_snapshot():
+    latest = get_snapshot("latest")
+    assert latest.snapshot == its_a_me_chrome.LATEST_SNAPSHOT
+    assert latest == get_snapshot() == ChromeProfile()
+    assert latest is its_a_me_chrome.SNAPSHOTS[latest.snapshot]
+
+
+def test_unknown_snapshot_lists_choices():
+    with pytest.raises(ValueError, match="unknown snapshot '19990101'.*20261129"):
+        get_snapshot("19990101")
+    with pytest.raises(ValueError, match="unknown snapshot"):
+        Client(snapshot="nope")
+
+
+def test_snapshot_and_profile_are_exclusive():
+    with pytest.raises(ValueError, match="not both"):
+        Client(ChromeProfile(), snapshot="latest")
+
+
+def test_client_reports_snapshot(base):
+    with Client(snapshot="20261129") as client:
+        assert client.profile.snapshot == "20261129"
+        resp = client.get(f"{base}/echo")
+    assert resp.profile.snapshot == "20261129"
+    assert its_a_me_chrome.get(f"{base}/echo").profile.snapshot == \
+        its_a_me_chrome.LATEST_SNAPSHOT
+
+
+def test_old_pinned_snapshot_warns():
+    with pytest.warns(SnapshotAgeWarning, match="'20261129' is 366 days"):
+        warn_if_stale("20261129", today=date(2027, 11, 30))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        warn_if_stale("20261129", today=date(2027, 11, 29))
+        warn_if_stale("latest", today=date(2099, 1, 1))
+
+
+def test_customised_snapshot_keeps_its_name():
+    profile = replace(get_snapshot("20261129"), accept_language="fr-FR")
+    assert profile.snapshot == "20261129"
+    assert _header(build_headers(profile, "fetch"), "accept-language") == \
+        "fr-FR"
 
 
 # -- requests ---------------------------------------------------------------- #

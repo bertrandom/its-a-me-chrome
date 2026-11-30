@@ -99,16 +99,52 @@ Without one, a `document` request is sent as `none`, like a URL typed into the
 address bar. `cache-control: max-age=0`, which Chrome sends only on reload, is
 not sent.
 
+## Snapshots: following Chrome, or pinning it
+
+Chrome keeps changing its headers and TLS/HTTP-2 fingerprint, and this
+library updates to match. Everything that goes on the wire (User-Agent,
+client hints, header order, `Accept` values, priorities, TLS profile) comes
+from a **snapshot**, named after the date it was captured and verified
+against a real Chrome:
+
+```python
+its_a_me_chrome.get(url)                          # snapshot="latest"
+its_a_me_chrome.get(url, snapshot="20261129")     # pinned
+its_a_me_chrome.Client(snapshot="20261129")
+```
+
+* `"latest"` (the default) means you're OK with the requests changing when
+  you upgrade its-a-me-chrome.
+* A dated snapshot sends exactly the same bytes in every later release.
+  Pinning a snapshot your installed version doesn't have raises
+  `ValueError`. Pins older than a year emit `SnapshotAgeWarning`, since
+  servers may start flagging an old Chrome.
+
+The snapshot actually used is on every result as `result.profile.snapshot`
+(`"latest"` is resolved to its date), so you can log it. Available snapshots
+are in `its_a_me_chrome.SNAPSHOTS`; `get_snapshot(name)` returns one as a
+`ChromeProfile`, which you can adjust and pass as `profile=`:
+
+```python
+from dataclasses import replace
+profile = replace(its_a_me_chrome.get_snapshot("20261129"),
+                  accept_language="fr-FR,fr;q=0.9")
+```
+
+| snapshot   | Chrome | TLS/HTTP-2 (`curl_cffi`) |
+|------------|--------|--------------------------|
+| `20261129` | 158    | `chrome152`              |
+
 ## API
 
 One-shot functions (each opens and closes its own session):
 
-* `download(url, path, *, context, referer, headers, params, overwrite, raise_for_status, profile, verify, timeout, proxy) -> DownloadResult`
-* `fetch(url, *, context, referer, headers, params, raise_for_status, profile, verify, timeout, proxy) -> bytes`
-* `request(method, url, *, params, data, json, context, referer, headers, raise_for_status, allow_redirects, profile, verify, timeout, proxy) -> Response`
+* `download(url, path, *, context, referer, headers, params, overwrite, raise_for_status, profile, snapshot, verify, timeout, proxy) -> DownloadResult`
+* `fetch(url, *, context, referer, headers, params, raise_for_status, profile, snapshot, verify, timeout, proxy) -> bytes`
+* `request(method, url, *, params, data, json, context, referer, headers, raise_for_status, allow_redirects, profile, snapshot, verify, timeout, proxy) -> Response`
 * `get`, `post`, `put`, `patch`, `delete`, `head`, `options` — same options as `request`
 
-`Client(profile=None, *, context, referer, verify, timeout, proxy, headers)` has
+`Client(profile=None, *, snapshot, context, referer, verify, timeout, proxy, headers)` has
 the same methods; their options override the client's defaults.
 
 Results (`Response` and `DownloadResult` have these in common):
@@ -121,8 +157,10 @@ Results (`Response` and `DownloadResult` have these in common):
 `Response` adds `.method`, `.content` / `.body` (bytes), `.encoding`,
 `.text`, `.json()`. `DownloadResult` adds `.path` and `.size`.
 
-`ChromeProfile(version, impersonate, platform, accept_language, accept_encoding)`
-chooses the Chrome being impersonated.
+`ChromeProfile` describes the Chrome being impersonated (`version`,
+`impersonate`, `platform`, `accept_language`, `accept_encoding`, header order,
+contexts, priorities, and the `snapshot` it comes from). `ChromeProfile()` is
+the latest snapshot. Pass either `profile=` or `snapshot=`, not both.
 
 > `ChromeDownloader` is the former name of `Client` and still works.
 
