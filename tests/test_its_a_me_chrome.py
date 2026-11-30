@@ -62,6 +62,8 @@ class _Handler(BaseHTTPRequestHandler):
         elif path == "/missing":
             self._send(404, b'{"error": "nope"}',
                        headers=[("Content-Type", "application/json")])
+        elif path == "/limited":
+            self._send(429, b"slow down", headers=[("Retry-After", "7")])
         elif path == "/latin1":
             self._send(body="café".encode("latin-1"), headers=[
                 ("Content-Type", "text/plain; charset=ISO-8859-1")])
@@ -374,6 +376,19 @@ def test_download_http_error_writes_nothing(base, tmp_path: Path):
     with pytest.raises(HTTPError):
         its_a_me_chrome.download(f"{base}/missing", tmp_path / "x")
     assert list(tmp_path.iterdir()) == []
+
+
+def test_http_error_carries_headers(base, tmp_path: Path):
+    with pytest.raises(HTTPError) as info:
+        its_a_me_chrome.download(f"{base}/limited", tmp_path / "x")
+    assert info.value.status_code == 429
+    assert info.value.response is None
+    assert info.value.headers["Retry-After"] == "7"
+    assert list(tmp_path.iterdir()) == []
+
+    with pytest.raises(HTTPError) as info:
+        its_a_me_chrome.get(f"{base}/limited")
+    assert info.value.headers["retry-after"] == "7"
 
 
 def test_backwards_compatible_name():

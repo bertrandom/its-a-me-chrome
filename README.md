@@ -77,7 +77,7 @@ All errors derive from `its_a_me_chrome.ItsAMeChromeError`:
 |---------------|-------------------------------------------------------------|
 | `RequestError`| DNS, TLS, connection failures                               |
 | `Timeout`     | the request took longer than `timeout` (a `RequestError`)   |
-| `HTTPError`   | non-2xx status; `.status_code`, `.url`, and `.response`     |
+| `HTTPError`   | non-2xx status; `.status_code`, `.url`, `.headers`, `.response` |
 
 Non-2xx responses raise by default. Pass `raise_for_status=False` to get
 the response back instead, then check `.ok`. For `request`/`get`/..., the
@@ -88,6 +88,18 @@ try:
     its_a_me_chrome.get(url)
 except its_a_me_chrome.HTTPError as err:
     print(err.status_code, err.response.text)
+```
+
+`err.headers` holds the response headers for every call, downloads
+included (where `err.response` is `None`), so a 429's `Retry-After` is
+always readable:
+
+```python
+try:
+    its_a_me_chrome.download(url, "out.bin")
+except its_a_me_chrome.HTTPError as err:
+    if err.status_code == 429:
+        wait = err.headers.get("retry-after")
 ```
 
 `download()` raises `FileExistsError` **before sending anything** if the

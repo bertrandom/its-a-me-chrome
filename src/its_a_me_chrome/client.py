@@ -109,7 +109,8 @@ class HTTPError(ItsAMeChromeError):
 
     ``response`` holds the full :class:`Response` (including the error body)
     when the error came from :meth:`Client.request`; it is ``None`` for
-    downloads, whose body is never read.
+    downloads, whose body is never read. ``headers`` holds the response
+    headers in both cases (e.g. to read a 429's ``Retry-After``).
     """
 
     def __init__(
@@ -118,6 +119,7 @@ class HTTPError(ItsAMeChromeError):
         reason: str,
         url: str,
         response: "Response | None" = None,
+        headers: Headers | None = None,
     ):
         status = f"HTTP {status_code} {reason}" if reason else \
             f"HTTP {status_code}"
@@ -126,6 +128,9 @@ class HTTPError(ItsAMeChromeError):
         self.reason = reason
         self.url = url
         self.response = response
+        if headers is None:
+            headers = response.headers if response is not None else Headers()
+        self.headers = headers
 
 
 # --------------------------------------------------------------------------- #
@@ -166,7 +171,8 @@ class DownloadResult(_Result):
     def raise_for_status(self) -> "DownloadResult":
         """Raise :class:`HTTPError` if the status code is not 2xx."""
         if not self.ok:
-            raise HTTPError(self.status_code, self.reason, self.url)
+            raise HTTPError(self.status_code, self.reason, self.url,
+                            headers=self.headers)
         return self
 
     def __repr__(self) -> str:
@@ -424,7 +430,8 @@ class Client:
             status = response.status_code
             if raise_for_status and not 200 <= status < 300:
                 raise HTTPError(status, response.reason or "",
-                                str(response.url or url))
+                                str(response.url or url),
+                                headers=response.headers)
 
             if dest.is_dir():
                 dest = dest / _filename_from(str(response.url or url),
