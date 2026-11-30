@@ -1,6 +1,6 @@
 [project]
 name = "its-a-me-chrome"
-version = "0.1.0"
+version = "0.1.1"
 description = "Download files, retrieve pages and call APIs with a real-Chrome network fingerprint"
 readme = "README.md"
 license = "MIT"
