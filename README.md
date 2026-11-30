@@ -194,9 +194,11 @@ through.
 Snapshot `20261130` (the current `latest`) asks for both. It needs a
 curl_cffi built on the `chrome158-tls` branch of curl-impersonate, which adds
 two opt-in curl options (`CURLOPT_TLS_GREASE_SIGALGS`,
-`CURLOPT_TLS_TRUST_ANCHORS_PERMUTE`). With stock curl_cffi the library still
-works but skips them and emits `TLSFingerprintWarning`;
-`its_a_me_chrome.TLS_PATCH_AVAILABLE` says which you have.
+`CURLOPT_TLS_TRUST_ANCHORS_PERMUTE`). With stock curl_cffi (what `pip
+install` gives you) the library works as before and quietly skips them;
+`its_a_me_chrome.TLS_PATCH_AVAILABLE` says which you have. To get a warning
+instead, call `its_a_me_chrome.tls_curl_options(profile, warn=True)`, which
+emits `TLSFingerprintWarning` when the details can't be sent.
 
 Building the patched curl_cffi (macOS arm64):
 

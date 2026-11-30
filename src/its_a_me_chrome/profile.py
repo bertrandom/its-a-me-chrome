@@ -291,19 +291,22 @@ TLS_PATCH_AVAILABLE = (_GREASE_SIGALGS is not None
 """Whether the installed curl_cffi can send the full Chrome 158 ClientHello."""
 
 
-def tls_curl_options(profile: "ChromeProfile", *,
+def tls_curl_options(profile: "ChromeProfile", *, warn: bool = False,
                      stacklevel: int = 1) -> dict[CurlOpt, object]:
     """Return the curl options for the profile's extra ClientHello details.
 
     These need a curl_cffi built on the curl-impersonate ``chrome158-tls``
-    patch. Without it, an empty dict is returned and
-    :class:`TLSFingerprintWarning` is emitted, since the ClientHello will
-    then differ from Chrome's.
+    patch. Without it, an empty dict is returned (the details are skipped
+    and the ClientHello differs from Chrome's in them); with ``warn=True``,
+    :class:`TLSFingerprintWarning` is also emitted. :class:`Client` does not
+    warn: check :data:`TLS_PATCH_AVAILABLE` instead.
     """
     wanted = profile.tls_grease_sigalgs or profile.tls_trust_anchors
     if not wanted:
         return {}
     if not TLS_PATCH_AVAILABLE:
+        if not warn:
+            return {}
         warnings.warn(
             f"snapshot {profile.snapshot!r} sends GREASE in the TLS "
             "signature_algorithms and Chrome's trust anchor order, but the "

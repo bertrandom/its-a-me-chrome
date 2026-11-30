@@ -388,7 +388,7 @@ class Client:
         self.headers = dict(headers or {})
         # Applied by curl_cffi after the impersonation profile, so they win.
         self._session = requests.Session(
-            curl_options=tls_curl_options(profile, stacklevel=2) or None)
+            curl_options=tls_curl_options(profile) or None)
 
     def __repr__(self) -> str:
         return (f"{type(self).__name__}(snapshot="

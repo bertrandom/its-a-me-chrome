@@ -130,7 +130,7 @@ S20261129: Mapping[str, Any] = MappingProxyType(dict(
 # Uses the macOS ``chrome152_macos`` profile to match the macOS User-Agent.
 # Needs a curl_cffi built on the curl-impersonate ``chrome158-tls`` patch
 # (``CurlOpt.TLS_GREASE_SIGALGS``); without it the two details are skipped
-# and :class:`~its_a_me_chrome.TLSFingerprintWarning` is emitted.
+# (``its_a_me_chrome.TLS_PATCH_AVAILABLE`` is then ``False``).
 # Shares the immutable values (strings, tuples, read-only mappings, frozen
 # ContextSpecs) of 20261129; everything that differs is spelled out here.
 # --------------------------------------------------------------------------- #

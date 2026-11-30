@@ -275,13 +275,23 @@ def test_tls_curl_options_with_patch():
     }
 
 
-def test_tls_curl_options_without_patch_warns(monkeypatch):
+def test_tls_curl_options_without_patch_is_quiet(monkeypatch):
+    from its_a_me_chrome import profile as profile_module
+    monkeypatch.setattr(profile_module, "TLS_PATCH_AVAILABLE", False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert its_a_me_chrome.tls_curl_options(
+            get_snapshot("20261130")) == {}
+        Client().close()  # the default client does not warn either
+
+
+def test_tls_curl_options_without_patch_warns_on_request(monkeypatch):
     from its_a_me_chrome import profile as profile_module
     monkeypatch.setattr(profile_module, "TLS_PATCH_AVAILABLE", False)
     with pytest.warns(its_a_me_chrome.TLSFingerprintWarning,
                       match="20261130"):
         assert its_a_me_chrome.tls_curl_options(
-            get_snapshot("20261130")) == {}
+            get_snapshot("20261130"), warn=True) == {}
 
 
 def test_every_snapshot_spells_out_every_field():
