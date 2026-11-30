@@ -143,7 +143,7 @@ uv run python examples/request.py <URL> [--context document] [--method POST] [--
 Against a self-signed host, add `--insecure`.
 
 ```bash
-uv run python examples/localhost_page.py   # loads https://localhost:8443/ as a page
+uv run python examples/localhost_page.py   # loads https://localhost:8443/fingerprint as a page
 ```
 
 ## Development
