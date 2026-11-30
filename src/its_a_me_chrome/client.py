@@ -27,7 +27,8 @@ from curl_cffi.requests import Headers
 from curl_cffi.requests import exceptions as _curl_exc
 
 from .profile import (ChromeProfile, Context, build_extra_fingerprint,
-                      build_headers, get_snapshot, warn_if_stale)
+                      build_headers, get_snapshot, tls_curl_options,
+                      warn_if_stale)
 
 # We tune the HTTP/2 fingerprint on top of the impersonation profile on
 # purpose; curl_cffi warns about that on every request.
@@ -385,7 +386,9 @@ class Client:
         self.proxy = proxy
         self.chunk_size = chunk_size
         self.headers = dict(headers or {})
-        self._session = requests.Session()
+        # Applied by curl_cffi after the impersonation profile, so they win.
+        self._session = requests.Session(
+            curl_options=tls_curl_options(profile, stacklevel=2) or None)
 
     def __repr__(self) -> str:
         return (f"{type(self).__name__}(snapshot="

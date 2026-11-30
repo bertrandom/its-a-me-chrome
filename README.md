@@ -15,7 +15,8 @@ fingerprint of a **real Chrome browser**.
 (curl-impersonate) and reproduces:
 
 * the **TLS ClientHello / JA3 / JA4** and **HTTP/2** fingerprint of Chrome
-  (`chrome152`, verified to match Chrome 158);
+  158 (`chrome152_macos`). Two ClientHello details need a patched
+  curl_cffi; see [Full Chrome 158 ClientHello](#full-chrome-158-clienthello);
 * the real Chrome `User-Agent`;
 * Chrome's exact header set **and header order**;
 * the `priority: u=N, i` header and the matching HTTP/2 `PRIORITY` weight.
@@ -172,9 +173,52 @@ profile = replace(its_a_me_chrome.get_snapshot("20261129"),
                   accept_language="fr-FR,fr;q=0.9")
 ```
 
-| snapshot   | Chrome | TLS/HTTP-2 (`curl_cffi`) |
-|------------|--------|--------------------------|
-| `20261129` | 158    | `chrome152`              |
+| snapshot   | Chrome | TLS/HTTP-2 (`curl_cffi`) | extra ClientHello details |
+|------------|--------|--------------------------|---------------------------|
+| `20261129` | 158    | `chrome152`              | none                      |
+| `20261130` | 158    | `chrome152_macos`        | sigalg GREASE, sorted trust anchors |
+
+## Full Chrome 158 ClientHello
+
+Chrome 158's ClientHello has two details that stock curl_cffi (0.17.0)
+cannot produce:
+
+* a **GREASE value first in `signature_algorithms`**;
+* the **trust anchor IDs** (extension `0xca34`) **in sorted order**;
+  curl-impersonate shuffles them on every connection.
+
+Some servers use these to tell curl_cffi from Chrome, refusing stock
+curl_cffi requests (for example with `429`) that a real Chrome gets
+through.
+
+Snapshot `20261130` (the current `latest`) asks for both. It needs a
+curl_cffi built on the `chrome158-tls` branch of curl-impersonate, which adds
+two opt-in curl options (`CURLOPT_TLS_GREASE_SIGALGS`,
+`CURLOPT_TLS_TRUST_ANCHORS_PERMUTE`). With stock curl_cffi the library still
+works but skips them and emits `TLSFingerprintWarning`;
+`its_a_me_chrome.TLS_PATCH_AVAILABLE` says which you have.
+
+Building the patched curl_cffi (macOS arm64):
+
+```bash
+# curl-impersonate, branch chrome158-tls (needs cmake, ninja, pkg-config, go)
+cd ../curl-impersonate
+make configure CMAKE_CONFIGURE_ARGS="-DCMAKE_INSTALL_PREFIX=$PWD/install"
+make build && cmake --install build
+# curl_cffi links one static archive: merge libcurl and its dependencies
+mkdir -p cffi-lib && libtool -static -o cffi-lib/libcurl-impersonate.a \
+  install/lib/libcurl-impersonate.a install/lib/curl-impersonate/*.a
+# (plus a cffi-lib/libcurl-impersonate.pc listing only system libraries)
+
+# curl_cffi 0.17.0, branch chrome158-tls
+cd ../curl_cffi
+cp -R ../curl-impersonate/install/include/curl include/curl
+IMPERSONATE_BUILD_DIR=$PWD/../curl-impersonate/cffi-lib uv build --wheel
+```
+
+In this repository, `[tool.uv.sources]` in `pyproject.toml` points uv at
+that wheel on macOS (local development only; the published package depends
+on `curl-cffi` from PyPI as usual).
 
 ## API
 

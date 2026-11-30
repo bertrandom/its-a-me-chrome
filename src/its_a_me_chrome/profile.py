@@ -3,7 +3,9 @@
 This reproduces what a real (headful) Chrome puts on the wire:
 
 * the TLS ClientHello / HTTP-2 fingerprint, via a ``curl_cffi`` impersonation
-  profile (``chrome152`` matches Chrome 158);
+  profile (``chrome152_macos``) plus two ClientHello details of Chrome 158
+  (GREASE in signature_algorithms, sorted trust anchor IDs) that need a
+  patched curl_cffi (see :func:`tls_curl_options`);
 * the real Chrome ``User-Agent`` (``Chrome/…``, not ``HeadlessChrome/…``);
 * Chrome's exact header set and header *order*;
 * the ``priority: u=N, i`` header and the matching HTTP/2 ``PRIORITY`` weight.
@@ -23,6 +25,7 @@ from types import MappingProxyType
 from typing import Literal, Mapping, Sequence
 from urllib.parse import urlsplit
 
+from curl_cffi.const import CurlOpt
 from curl_cffi.requests.utils import ExtraFingerprints
 
 from ._snapshots import LATEST, REGISTRY, ContextSpec
@@ -58,6 +61,10 @@ class SnapshotAgeWarning(UserWarning):
     """A pinned snapshot is old enough that servers may find it suspicious."""
 
 
+class TLSFingerprintWarning(UserWarning):
+    """The installed curl_cffi cannot send the profile's full ClientHello."""
+
+
 @dataclass(frozen=True)
 class ChromeProfile:
     """Everything about the Chrome instance being impersonated.
@@ -84,6 +91,11 @@ class ChromeProfile:
         default=_LATEST["navigation_headers"], repr=False)
     subresource_headers: tuple[str, ...] = field(
         default=_LATEST["subresource_headers"], repr=False)
+    tls_grease_sigalgs: bool = _LATEST["tls_grease_sigalgs"]
+    """Send a GREASE value first in the ClientHello signature_algorithms."""
+    tls_trust_anchors: tuple[str, ...] | None = field(
+        default=_LATEST["tls_trust_anchors"], repr=False)
+    """Trust anchor IDs to send, in this order (``None``: curl_cffi's)."""
     snapshot: str = LATEST
     """Name of the snapshot this profile comes from."""
 
@@ -269,6 +281,46 @@ def build_headers(
 def header_order(headers: Sequence[tuple[str, str]]) -> str:
     """The comma-separated header order string curl_cffi understands."""
     return ",".join(name.lower() for name, _ in headers)
+
+
+#: Options added by the curl-impersonate ``chrome158-tls`` patch.
+_GREASE_SIGALGS = getattr(CurlOpt, "TLS_GREASE_SIGALGS", None)
+_TRUST_ANCHORS_PERMUTE = getattr(CurlOpt, "TLS_TRUST_ANCHORS_PERMUTE", None)
+TLS_PATCH_AVAILABLE = (_GREASE_SIGALGS is not None
+                       and _TRUST_ANCHORS_PERMUTE is not None)
+"""Whether the installed curl_cffi can send the full Chrome 158 ClientHello."""
+
+
+def tls_curl_options(profile: "ChromeProfile", *,
+                     stacklevel: int = 1) -> dict[CurlOpt, object]:
+    """Return the curl options for the profile's extra ClientHello details.
+
+    These need a curl_cffi built on the curl-impersonate ``chrome158-tls``
+    patch. Without it, an empty dict is returned and
+    :class:`TLSFingerprintWarning` is emitted, since the ClientHello will
+    then differ from Chrome's.
+    """
+    wanted = profile.tls_grease_sigalgs or profile.tls_trust_anchors
+    if not wanted:
+        return {}
+    if not TLS_PATCH_AVAILABLE:
+        warnings.warn(
+            f"snapshot {profile.snapshot!r} sends GREASE in the TLS "
+            "signature_algorithms and Chrome's trust anchor order, but the "
+            "installed curl_cffi cannot (it lacks "
+            "CurlOpt.TLS_GREASE_SIGALGS). The ClientHello will differ from "
+            "Chrome's and some servers may refuse it; install the patched "
+            "curl_cffi (see the README).",
+            TLSFingerprintWarning, stacklevel=stacklevel + 1)
+        return {}
+    options: dict[CurlOpt, object] = {}
+    if profile.tls_grease_sigalgs:
+        options[_GREASE_SIGALGS] = 1  # type: ignore[index]
+    if profile.tls_trust_anchors:
+        options[CurlOpt.TLS_TRUST_ANCHORS] = ",".join(
+            profile.tls_trust_anchors)
+        options[_TRUST_ANCHORS_PERMUTE] = 0  # type: ignore[index]
+    return options
 
 
 def build_extra_fingerprint(

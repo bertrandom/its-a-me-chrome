@@ -232,6 +232,58 @@ def test_pinned_snapshot_never_changes(context):
         0: 256, 1: 220, 2: 183, 3: 147, 4: 110, 5: 73, 6: 37, 7: 0}
 
 
+def test_snapshot_20261129_keeps_curl_cffi_tls():
+    profile = get_snapshot("20261129")
+    assert profile.tls_grease_sigalgs is False
+    assert profile.tls_trust_anchors is None
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert its_a_me_chrome.tls_curl_options(profile) == {}
+
+
+_CHROME158_TRUST_ANCHORS = (
+    "44947.2.1,44947.2.6,44947.2.13,44947.2.14,44947.2.15,44947.2.18,"
+    "44947.2.19,44947.2.20,52580.200109.1.7,52580.200109.1.8,"
+    "52580.200109.1.9,52580.200109.1.10,52580.200109.1.11,"
+    "52580.200109.1.12,52580.200109.1.13,52580.200109.1.18,"
+    "52580.200109.1.19,11129.9.1,11129.9.4,11129.9.5,11129.9.6,11129.9.7,"
+    "11129.9.8,11129.9.10,11129.9.11,11129.9.12,11129.9.13,11129.9.15"
+)
+
+
+def test_snapshot_20261130_tls_details():
+    profile = get_snapshot("20261130")
+    assert profile.impersonate == "chrome152_macos"
+    assert profile.tls_grease_sigalgs is True
+    assert ",".join(profile.tls_trust_anchors) == _CHROME158_TRUST_ANCHORS
+    # Everything else is 20261129's.
+    old = get_snapshot("20261129")
+    for name in ("version", "platform", "user_agent_format", "contexts",
+                 "navigation_headers", "subresource_headers"):
+        assert getattr(profile, name) == getattr(old, name), name
+
+
+@pytest.mark.skipif(not its_a_me_chrome.TLS_PATCH_AVAILABLE,
+                    reason="needs curl_cffi with the chrome158-tls patch")
+def test_tls_curl_options_with_patch():
+    from curl_cffi.const import CurlOpt
+    options = its_a_me_chrome.tls_curl_options(get_snapshot("20261130"))
+    assert options == {
+        CurlOpt.TLS_GREASE_SIGALGS: 1,
+        CurlOpt.TLS_TRUST_ANCHORS: _CHROME158_TRUST_ANCHORS,
+        CurlOpt.TLS_TRUST_ANCHORS_PERMUTE: 0,
+    }
+
+
+def test_tls_curl_options_without_patch_warns(monkeypatch):
+    from its_a_me_chrome import profile as profile_module
+    monkeypatch.setattr(profile_module, "TLS_PATCH_AVAILABLE", False)
+    with pytest.warns(its_a_me_chrome.TLSFingerprintWarning,
+                      match="20261130"):
+        assert its_a_me_chrome.tls_curl_options(
+            get_snapshot("20261130")) == {}
+
+
 def test_every_snapshot_spells_out_every_field():
     from its_a_me_chrome._snapshots import REGISTRY
     wanted = {f.name for f in fields(ChromeProfile)} - {"snapshot"}

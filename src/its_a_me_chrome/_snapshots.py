@@ -117,13 +117,46 @@ S20261129: Mapping[str, Any] = MappingProxyType(dict(
         "accept-language",
         "priority",
     ),
+    # TLS details curl_cffi's profile already sends as it chooses.
+    tls_grease_sigalgs=False,
+    tls_trust_anchors=None,
 ))
+
+
+# --------------------------------------------------------------------------- #
+# 20261130 -- 20261129 plus the two ClientHello details Chrome 158 has and
+# curl_cffi's profiles lack: a GREASE value first in signature_algorithms and
+# the trust anchor IDs (extension 0xca34) in sorted order, not shuffled.
+# Uses the macOS ``chrome152_macos`` profile to match the macOS User-Agent.
+# Needs a curl_cffi built on the curl-impersonate ``chrome158-tls`` patch
+# (``CurlOpt.TLS_GREASE_SIGALGS``); without it the two details are skipped
+# and :class:`~its_a_me_chrome.TLSFingerprintWarning` is emitted.
+# Shares the immutable values (strings, tuples, read-only mappings, frozen
+# ContextSpecs) of 20261129; everything that differs is spelled out here.
+# --------------------------------------------------------------------------- #
+S20261130: Mapping[str, Any] = MappingProxyType({
+    **S20261129,
+    "impersonate": "chrome152_macos",
+    "tls_grease_sigalgs": True,
+    # Exactly the IDs and order a real Chrome 158 sent on 2026-11-30.
+    "tls_trust_anchors": (
+        "44947.2.1", "44947.2.6", "44947.2.13", "44947.2.14", "44947.2.15",
+        "44947.2.18", "44947.2.19", "44947.2.20",
+        "52580.200109.1.7", "52580.200109.1.8", "52580.200109.1.9",
+        "52580.200109.1.10", "52580.200109.1.11", "52580.200109.1.12",
+        "52580.200109.1.13", "52580.200109.1.18", "52580.200109.1.19",
+        "11129.9.1", "11129.9.4", "11129.9.5", "11129.9.6", "11129.9.7",
+        "11129.9.8", "11129.9.10", "11129.9.11", "11129.9.12", "11129.9.13",
+        "11129.9.15",
+    ),
+})
 
 
 #: Every released snapshot, oldest first.
 REGISTRY: Mapping[str, Mapping[str, Any]] = MappingProxyType({
     "20261129": S20261129,
+    "20261130": S20261130,
 })
 
 #: The snapshot ``"latest"`` resolves to in this release.
-LATEST = "20261129"
+LATEST = "20261130"
